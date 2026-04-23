@@ -893,6 +893,89 @@
       margin-bottom: 0;
     }
 
+    .search-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .search-row input {
+      flex: 1;
+    }
+
+    .contracts-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .contract-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: #fff;
+      box-shadow: 0 2px 6px rgba(15, 35, 95, 0.04);
+      cursor: pointer;
+      transition: border-color 0.15s ease, box-shadow 0.18s ease, transform 0.08s ease;
+    }
+
+    .contract-row:hover,
+    .contract-row:focus-visible {
+      border-color: var(--primary);
+      box-shadow: 0 6px 16px rgba(15, 98, 254, 0.10);
+      transform: translateY(-1px);
+      outline: none;
+    }
+
+    .contract-row-main {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .contract-row-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 4px;
+    }
+
+    .contract-row-head strong {
+      font-size: 15px;
+      color: #10213a;
+    }
+
+    .contract-row-meta {
+      line-height: 1.5;
+    }
+
+    .contract-row-side {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .contract-row-pct {
+      font-weight: 800;
+      font-size: 18px;
+      color: var(--primary-2);
+      min-width: 50px;
+      text-align: right;
+    }
+
+    @media (max-width: 700px) {
+      .contract-row {
+        flex-wrap: wrap;
+      }
+      .contract-row-side {
+        width: 100%;
+        justify-content: space-between;
+      }
+    }
+
     .contracts-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
@@ -1183,7 +1266,7 @@
     const OCR_PDF_PAGE_LIMIT = 1;
     const OCR_PDF_SCALE = 1.35;
     const OCR_IMAGE_SCALE = 1.15;
-    const ADMIN_PASSWORD = 'admin';
+    const DEFAULT_ADMIN_PASSWORD = 'admin';
 
     const state = {
       contracts: {},
@@ -1202,7 +1285,10 @@
       adminUnlocked: false,
       showContractList: true,
       expandedHistoryId: '',
-      expandedGlobalHistoryId: ''
+      expandedGlobalHistoryId: '',
+      contractsView: 'list',
+      contractSearchTerm: '',
+      adminPassword: 'admin'
     };
     let storageQuotaWarned = false;
 
@@ -1371,6 +1457,9 @@
       state.showContractList = parsed.showContractList !== false;
       state.expandedHistoryId = parsed.expandedHistoryId || '';
       state.expandedGlobalHistoryId = parsed.expandedGlobalHistoryId || '';
+      state.contractsView = ['list', 'competencias', 'detail'].includes(parsed.contractsView) ? parsed.contractsView : 'list';
+      state.contractSearchTerm = parsed.contractSearchTerm || '';
+      state.adminPassword = typeof parsed.adminPassword === 'string' && parsed.adminPassword ? parsed.adminPassword : DEFAULT_ADMIN_PASSWORD;
 
       Object.values(state.contracts).forEach(contract => {
         if (!Array.isArray(contract.docs)) contract.docs = [...DEFAULT_CONTRACT_DOCS];
@@ -1891,6 +1980,7 @@
           if (targetMenu === 'contracts_list') {
             state.currentEmployeeId = '__contract_packet__';
             state.showContractList = true;
+            state.contractsView = 'list';
           }
           persistState();
           renderSidebar();
@@ -2042,8 +2132,10 @@
       contract.savedCompetencias.sort((a, b) => String(b.monthRef).localeCompare(String(a.monthRef)));
       contract.updatedAt = new Date().toISOString();
       persistState();
-      alert(`Competência ${formatMonthRefBR(snapshot.monthRef)} salva no histórico.`);
       renderContent();
+      if (confirm(`✓ Competência ${formatMonthRefBR(snapshot.monthRef)} salva no histórico.\n\nDeseja iniciar um novo ciclo (nova competência) agora?`)) {
+        startNewCompetencia(contract);
+      }
     }
 
     function startNewCompetencia(contract) {
@@ -2316,6 +2408,156 @@
       });
     }
 
+    function renderContractCompetenciasView(content, contract) {
+      const packet = getContractPacket(contract);
+      normalizeEmployeeDocuments(packet, getContractDocList(contract));
+      const hasCurrentWork =
+        hasAnyDocumentAdded(packet) ||
+        contract.employees.some(emp => hasAnyDocumentAdded(emp));
+      const savedList = Array.isArray(contract.savedCompetencias) ? contract.savedCompetencias : [];
+
+      content.innerHTML = `
+        <div class="row" style="margin-bottom:10px;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <button class="btn-secondary" id="backToContractsListBtn" type="button">← Todos os contratos</button>
+          <div class="row">
+            <button class="btn-primary" id="startNewCompetenciaBtn" type="button">🗓️ Iniciar nova competência</button>
+            ${hasCurrentWork ? `<button class="btn-success" id="continueCurrentCompetenciaBtn" type="button">▶ Continuar competência atual (${escapeHtml(formatMonthRefBR(contract.monthRef || '—'))})</button>` : ''}
+          </div>
+        </div>
+
+        <h2 class="section-title">${escapeHtml(getContractLabel(contract))}</h2>
+        <p class="section-sub">Consulte as competências salvas deste contrato ou inicie um novo ciclo de cadastro e anexo de documentos.</p>
+
+        ${renderVigenciaCard(contract)}
+
+        <div class="panel">
+          <h3>Competências salvas (${savedList.length})</h3>
+          ${savedList.length ? `
+            <div class="hint" style="margin-bottom:10px;">Clique em uma competência para ver os detalhes do processo. Use "Reabrir para editar" para reaproveitar a lista e complementar os anexos.</div>
+            <div class="history-list">
+              ${savedList.map(snap => {
+                const totalDocs = snap.contractDocs.length + snap.employees.reduce((s, e) => s + e.documents.length, 0);
+                const docsWithFile = snap.contractDocs.filter(d => d.attachments.length).length + snap.employees.reduce((s, e) => s + e.documents.filter(d => d.attachments.length).length, 0);
+                const isOpen = state.expandedHistoryId === snap.id;
+                return `
+                  <div class="history-item">
+                    <div class="history-item-head">
+                      <div>
+                        <strong>${escapeHtml(formatMonthRefBR(snap.monthRef))}</strong>
+                        <div class="mini">Salvo em ${escapeHtml(new Date(snap.savedAt).toLocaleString('pt-BR'))} · Responsável: ${escapeHtml(snap.responsible || '—')}</div>
+                      </div>
+                      <div class="row">
+                        <span class="status ok">${snap.stats.totalAnexos} anexo(s)</span>
+                        <span class="mini">${docsWithFile}/${totalDocs} itens com arquivo</span>
+                        <button class="btn-secondary" type="button" data-toggle-history="${escapeHtml(snap.id)}">${isOpen ? 'Recolher' : 'Ver detalhes'}</button>
+                        <button class="btn-primary" type="button" data-reopen-competencia="${escapeHtml(snap.id)}">Reabrir para editar</button>
+                        <button class="btn-danger" type="button" data-delete-history="${escapeHtml(snap.id)}">Remover</button>
+                      </div>
+                    </div>
+                    ${isOpen ? `
+                      <div class="history-item-body">
+                        <h4 style="margin:6px 0;">Documentos do contrato</h4>
+                        <ul class="history-docs">
+                          ${snap.contractDocs.map((d, i) => `
+                            <li>
+                              <strong>${i + 1}. ${escapeHtml(d.name)}</strong>
+                              ${d.attachments.length
+                                ? `<div class="mini">${d.attachments.map(a => escapeHtml(a.fileName || 'arquivo')).join(' · ')}</div>`
+                                : (d.skipped && d.justification ? `<div class="mini">Justificativa: ${escapeHtml(d.justification)}</div>` : '<div class="mini">Sem anexo</div>')}
+                            </li>
+                          `).join('')}
+                        </ul>
+                        <h4 style="margin:10px 0 6px;">Colaboradores (${snap.employees.length})</h4>
+                        ${snap.employees.length ? snap.employees.map(emp => `
+                          <div class="history-emp">
+                            <strong>${escapeHtml(emp.name)}</strong>
+                            <div class="mini">Matrícula: ${escapeHtml(emp.registration || '—')} · Cargo: ${escapeHtml(emp.role || '—')}</div>
+                            <ul class="history-docs">
+                              ${emp.documents.map((d, i) => `
+                                <li>
+                                  ${i + 1}. ${escapeHtml(d.name)}
+                                  ${d.attachments.length
+                                    ? ` — ${d.attachments.map(a => escapeHtml(a.fileName || 'arquivo')).join(', ')}`
+                                    : (d.skipped && d.justification ? ` — justificado: ${escapeHtml(d.justification)}` : ' — sem anexo')}
+                                  ${d.description ? ` · <em>${escapeHtml(d.description)}</em>` : ''}
+                                </li>
+                              `).join('')}
+                            </ul>
+                          </div>
+                        `).join('') : '<div class="mini">Nenhum colaborador.</div>'}
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `
+            <div class="empty">Nenhuma competência salva para este contrato. Clique em "🗓️ Iniciar nova competência" para começar.</div>
+          `}
+        </div>
+      `;
+
+      document.getElementById('backToContractsListBtn').addEventListener('click', () => {
+        state.contractsView = 'list';
+        state.showContractList = true;
+        persistState();
+        renderContent();
+      });
+
+      document.getElementById('startNewCompetenciaBtn').addEventListener('click', () => {
+        // Navigate to detail and start new
+        state.contractsView = 'detail';
+        state.showContractList = false;
+        state.activeSubMenu = 'geral';
+        persistState();
+        startNewCompetencia(contract);
+      });
+
+      const continueBtn = document.getElementById('continueCurrentCompetenciaBtn');
+      if (continueBtn) {
+        continueBtn.addEventListener('click', () => {
+          state.contractsView = 'detail';
+          state.showContractList = false;
+          state.activeSubMenu = 'geral';
+          persistState();
+          renderContent();
+        });
+      }
+
+      document.querySelectorAll('[data-toggle-history]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-toggle-history');
+          state.expandedHistoryId = state.expandedHistoryId === id ? '' : id;
+          persistState();
+          renderContent();
+        });
+      });
+
+      document.querySelectorAll('[data-delete-history]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-delete-history');
+          deleteCompetenciaFromHistory(contract, id);
+        });
+      });
+
+      document.querySelectorAll('[data-reopen-competencia]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-reopen-competencia');
+          const snap = savedList.find(s => s.id === id);
+          if (!snap) return;
+          if (!confirm(`Reabrir a competência ${formatMonthRefBR(snap.monthRef)} para edição? Isso definirá esse mês como o ciclo atual. Os arquivos anexados precisarão ser re-enviados (o histórico original permanece salvo).`)) return;
+          contract.monthRef = snap.monthRef;
+          contract.dueDate = snap.dueDate || '';
+          contract.responsible = snap.responsible || '';
+          state.contractsView = 'detail';
+          state.showContractList = false;
+          state.activeSubMenu = 'geral';
+          persistState();
+          renderContent();
+        });
+      });
+    }
+
     function renderContractsOverviewList(content) {
       const names = getContractNames();
       if (!names.length) {
@@ -2341,39 +2583,44 @@
         return;
       }
 
-      const cards = names.map(name => {
+      const searchTerm = normalizeText(state.contractSearchTerm || '');
+      const filteredNames = names.filter(name => {
+        if (!searchTerm) return true;
+        const c = state.contracts[name];
+        const haystack = normalizeText(`${name} ${c.number || ''} ${c.responsible || ''} ${c.info || ''}`);
+        return haystack.includes(searchTerm);
+      });
+
+      const rows = filteredNames.map(name => {
         const c = state.contracts[name];
         const packet = getContractPacket(c);
         normalizeEmployeeDocuments(packet, getContractDocList(c));
         const contractDone = packet.documents.filter(doc => isDocCompleted(doc)).length;
         const contractTotal = packet.documents.length;
-        const employeesDone = c.employees.filter(emp => emp.documents.every(doc => isDocCompleted(doc))).length;
-        const employeesTotal = c.employees.length;
         const overallDone = contractDone + c.employees.reduce((sum, emp) => sum + emp.documents.filter(doc => isDocCompleted(doc)).length, 0);
         const overallTotal = contractTotal + c.employees.reduce((sum, emp) => sum + emp.documents.length, 0);
         const pct = overallTotal ? Math.round((overallDone / overallTotal) * 100) : 0;
         const historyCount = Array.isArray(c.savedCompetencias) ? c.savedCompetencias.length : 0;
         const deadline = getDeadlineMeta(c);
         return `
-          <div class="contract-card" data-open-contract="${escapeHtml(name)}">
-            <div class="contract-card-head">
-              <div>
+          <div class="contract-row" data-open-contract="${escapeHtml(name)}" tabindex="0">
+            <div class="contract-row-main">
+              <div class="contract-row-head">
                 <strong>${escapeHtml(getContractLabel(c))}</strong>
-                <div class="mini" style="margin-top:4px;">Competência: ${escapeHtml(formatMonthRefBR(c.monthRef))} · Prazo: ${c.dueDate ? escapeHtml(formatDateBR(c.dueDate)) : '—'}</div>
-                <div class="mini">Responsável: ${escapeHtml(c.responsible || 'Não informado')}</div>
+                <span class="status ${deadline.level}">${escapeHtml(deadline.label)}</span>
               </div>
-              <span class="status ${deadline.level}">${escapeHtml(deadline.label)}</span>
+              <div class="mini contract-row-meta">
+                Competência: <strong>${escapeHtml(formatMonthRefBR(c.monthRef))}</strong> ·
+                Prazo: <strong>${c.dueDate ? escapeHtml(formatDateBR(c.dueDate)) : '—'}</strong> ·
+                Responsável: <strong>${escapeHtml(c.responsible || 'não informado')}</strong> ·
+                Colaboradores: <strong>${c.employees.length}</strong> ·
+                Competências salvas: <strong>${historyCount}</strong>
+              </div>
+              <div class="bar" style="margin-top:8px;"><div style="width:${pct}%;"></div></div>
             </div>
-            <div class="contract-card-stats">
-              <div><span>Contrato</span><strong>${contractDone}/${contractTotal}</strong></div>
-              <div><span>Colaboradores</span><strong>${employeesDone}/${employeesTotal}</strong></div>
-              <div><span>Anexos</span><strong>${overallDone}</strong></div>
-              <div><span>Histórico</span><strong>${historyCount}</strong></div>
-            </div>
-            <div class="bar" style="margin-top:10px;"><div style="width:${pct}%;"></div></div>
-            <div class="row" style="justify-content:space-between;align-items:center;margin-top:10px;">
-              <span class="mini">${pct}% do checklist geral</span>
-              <button class="btn-primary" type="button" data-open-contract-btn="${escapeHtml(name)}">Abrir contrato →</button>
+            <div class="contract-row-side">
+              <span class="contract-row-pct">${pct}%</span>
+              <button class="btn-primary" type="button" data-open-contract-btn="${escapeHtml(name)}">Selecionar →</button>
             </div>
           </div>
         `;
@@ -2384,20 +2631,59 @@
         <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
           <div>
             <h2 class="section-title" style="margin:0;">Contratos cadastrados</h2>
-            <p class="section-sub" style="margin:4px 0 0;">Selecione o contrato para iniciar o cadastro e anexo das documentações da competência. Cada contrato tem seu próprio checklist e histórico.</p>
+            <p class="section-sub" style="margin:4px 0 0;">Pesquise ou selecione um contrato para consultar as competências salvas e iniciar um novo processo.</p>
           </div>
           <div class="row">
             <button class="btn-primary" id="createContractFromListBtn" type="button">+ Cadastrar novo contrato</button>
-            <button class="btn-secondary" id="scrollToGlobalHistoryBtn" type="button">📚 Ver competências salvas (${totalSavedCompetencias})</button>
+            <button class="btn-secondary" id="scrollToGlobalHistoryBtn" type="button">📚 Competências salvas (${totalSavedCompetencias})</button>
           </div>
         </div>
 
-        <div class="contracts-grid" style="margin-top:14px;">${cards}</div>
+        <div class="panel" style="margin-top:12px;">
+          <div class="field" style="margin-bottom:0;">
+            <label for="contractSearchInput">Pesquisar contrato</label>
+            <div class="search-row">
+              <input id="contractSearchInput" type="search" placeholder="Nome, número, responsável ou observação..." value="${escapeHtml(state.contractSearchTerm || '')}" />
+              ${state.contractSearchTerm ? `<button class="btn-secondary" id="clearContractSearchBtn" type="button">Limpar</button>` : ''}
+            </div>
+            <div class="hint" style="margin-top:6px;">${filteredNames.length} de ${names.length} contrato(s) exibido(s).</div>
+          </div>
+        </div>
+
+        <div class="contracts-list" style="margin-top:12px;">
+          ${rows || '<div class="empty">Nenhum contrato corresponde à pesquisa.</div>'}
+        </div>
 
         <div id="globalHistorySection" style="margin-top:18px;">
           ${renderGlobalHistoryPanel()}
         </div>
       `;
+
+      const searchInput = document.getElementById('contractSearchInput');
+      if (searchInput) {
+        searchInput.addEventListener('input', event => {
+          state.contractSearchTerm = String(event.target.value || '');
+          persistState();
+          // Rerender only the list area
+          renderContent();
+          const input = document.getElementById('contractSearchInput');
+          if (input) {
+            input.focus();
+            const v = input.value;
+            input.value = '';
+            input.value = v;
+          }
+        });
+      }
+
+      const clearSearchBtn = document.getElementById('clearContractSearchBtn');
+      if (clearSearchBtn) {
+        clearSearchBtn.addEventListener('click', () => {
+          state.contractSearchTerm = '';
+          persistState();
+          renderContent();
+        });
+      }
 
       const createBtn = document.getElementById('createContractFromListBtn');
       if (createBtn) {
@@ -2425,6 +2711,7 @@
           state.activeContract = name;
           state.summaryContract = name;
           state.showContractList = false;
+          state.contractsView = 'competencias';
           state.activeSubMenu = 'geral';
           state.currentEmployeeId = '__contract_packet__';
           persistState();
@@ -2629,7 +2916,7 @@
       const colaboradorTabContent = `
         <div class="panel">
           <h3>Importar colaboradores</h3>
-          <div class="hint" style="margin-bottom:10px;">Envie um arquivo PDF/TXT/CSV com a listagem dos colaboradores. O sistema identifica automaticamente <strong>matrícula</strong>, <strong>nome</strong> e <strong>cargo</strong>. Também é possível colar ou ajustar o texto antes de importar.</div>
+          <div class="hint" style="margin-bottom:10px;">Envie um arquivo PDF/TXT/CSV com a listagem dos colaboradores. O sistema identifica automaticamente <strong>Nome</strong>, <strong>Matrícula (Código)</strong> e <strong>CPF</strong>. Também é possível colar ou ajustar o texto antes de importar.</div>
           <div class="field">
             <label for="employeeFileInput">Arquivo de listagem (PDF/TXT/CSV)</label>
             <input id="employeeFileInput" type="file" accept=".pdf,.txt,.csv" />
@@ -2639,8 +2926,8 @@
           </div>
           <div class="field" style="margin-top:10px;">
             <label for="employeeImportText">Texto da listagem (um por linha)</label>
-            <textarea id="employeeImportText" rows="6" placeholder="Formato: matrícula;nome;cargo">${escapeHtml(state.importText || '')}</textarea>
-            <div class="hint">Formato aceito: <code>matrícula;nome;cargo</code> (ex.: <code>12345;Maria da Silva;Auxiliar Administrativo</code>).</div>
+            <textarea id="employeeImportText" rows="6" placeholder="Formato: matrícula;nome;cpf">${escapeHtml(state.importText || '')}</textarea>
+            <div class="hint">Formato aceito: <code>matrícula;nome;CPF</code> (ex.: <code>12345;Maria da Silva;123.456.789-00</code>).</div>
           </div>
           <div class="row">
             <button class="btn-primary" id="importEmployeesBtn" type="button">Importar para este contrato</button>
@@ -2650,7 +2937,8 @@
           <h4>Inclusão manual</h4>
           <div class="grid-fields">
             <div class="field"><label for="manualRegistration">Matrícula</label><input id="manualRegistration" type="text" /></div>
-            <div class="field"><label for="manualName">Nome</label><input id="manualName" type="text" /></div>
+            <div class="field"><label for="manualName">Nome completo</label><input id="manualName" type="text" /></div>
+            <div class="field"><label for="manualCpf">CPF</label><input id="manualCpf" type="text" placeholder="000.000.000-00" /></div>
             <div class="field"><label for="manualRole">Cargo</label><input id="manualRole" type="text" /></div>
           </div>
           <div class="row">
@@ -2677,7 +2965,7 @@
                       <div class="employee-card-header" data-toggle-employee="${escapeHtml(employee.id)}">
                         <div class="employee-meta">
                           <strong>${escapeHtml(employee.name)}</strong>
-                          <div class="mini">Matrícula: ${escapeHtml(employee.registration || 'não informada')} · Cargo: ${escapeHtml(employee.role || 'não informado')}</div>
+                          <div class="mini">Matrícula: ${escapeHtml(employee.registration || 'não informada')} · CPF: ${escapeHtml(employee.cpf ? formatCpf(employee.cpf) : 'não informado')} · Cargo: ${escapeHtml(employee.role || 'não informado')}</div>
                           <div class="bar" style="margin-top:6px;max-width:320px;"><div style="width:${pct}%;"></div></div>
                         </div>
                         <div class="row" style="align-items:center;">
@@ -2706,7 +2994,7 @@
 
       content.innerHTML = `
         <div class="row" style="margin-bottom:10px;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-          <button class="btn-secondary" id="backToContractsListBtn" type="button">← Voltar para a lista de contratos</button>
+          <button class="btn-secondary" id="backToContractsListBtn" type="button">← Voltar às competências</button>
           <button class="btn-primary" id="startNewCompetenciaBtn" type="button">🗓️ Iniciar nova competência</button>
         </div>
 
@@ -2730,7 +3018,8 @@
       const backBtn = document.getElementById('backToContractsListBtn');
       if (backBtn) {
         backBtn.addEventListener('click', () => {
-          state.showContractList = true;
+          state.contractsView = 'competencias';
+          state.showContractList = false;
           persistState();
           renderContent();
         });
@@ -2947,9 +3236,11 @@
           manualBtn.addEventListener('click', () => {
             const name = String(document.getElementById('manualName').value || '').trim();
             const registration = onlyDigits(document.getElementById('manualRegistration').value);
+            const cpf = onlyDigits(document.getElementById('manualCpf').value);
             const role = String(document.getElementById('manualRole').value || '').trim();
             if (!name) { alert('Informe o nome do colaborador.'); return; }
-            const result = upsertEmployees(contract, [{ name, registration, role }]);
+            if (cpf && cpf.length !== 11) { alert('CPF inválido. Informe os 11 dígitos.'); return; }
+            const result = upsertEmployees(contract, [{ name, registration, cpf, role }]);
             contract.updatedAt = new Date().toISOString();
             persistState();
             alert(`${result.added} adicionado(s), ${result.updated} atualizado(s).`);
@@ -3172,7 +3463,7 @@
             <div class="field">
               <label for="adminPwd">Senha</label>
               <input id="adminPwd" type="password" placeholder="••••••" autocomplete="current-password" />
-              <div class="hint">Senha padrão inicial: <strong>admin</strong> (altere assim que possível na próxima versão).</div>
+              <div class="hint">Senha padrão inicial: <strong>admin</strong>. Após entrar, você pode alterá-la na seção "Segurança e backup".</div>
             </div>
             <div class="row">
               <button class="btn-primary" id="adminLoginBtn" type="button">Entrar</button>
@@ -3184,7 +3475,7 @@
         if (loginBtn) {
           loginBtn.addEventListener('click', () => {
             const pwd = String(document.getElementById('adminPwd').value || '');
-            if (pwd === ADMIN_PASSWORD) {
+            if (pwd === (state.adminPassword || DEFAULT_ADMIN_PASSWORD)) {
               state.adminUnlocked = true;
               persistState();
               renderSidebar();
@@ -3324,6 +3615,116 @@
         persistState();
         alert('Relação excluída.');
         renderContent();
+      });
+
+      // Security & backup panel (inserted after the main admin content)
+      const securityPanel = document.createElement('div');
+      securityPanel.className = 'panel';
+      securityPanel.innerHTML = `
+        <h3>Segurança e backup</h3>
+
+        <h4 style="margin:6px 0;">Alterar senha do administrador</h4>
+        <div class="grid-fields">
+          <div class="field"><label for="adminPwdCurrent">Senha atual</label><input id="adminPwdCurrent" type="password" autocomplete="current-password" /></div>
+          <div class="field"><label for="adminPwdNew">Nova senha (mín. 4 caracteres)</label><input id="adminPwdNew" type="password" autocomplete="new-password" /></div>
+          <div class="field"><label for="adminPwdConfirm">Confirmar nova senha</label><input id="adminPwdConfirm" type="password" autocomplete="new-password" /></div>
+        </div>
+        <div class="row">
+          <button class="btn-success" id="changeAdminPasswordBtn" type="button">Salvar nova senha</button>
+        </div>
+
+        <hr class="divider" />
+
+        <h4 style="margin:6px 0;">Backup / Sincronizar entre computadores</h4>
+        <div class="hint" style="margin-bottom:8px;">
+          Este aplicativo guarda os dados no navegador local (localStorage). Para usar em outro computador,
+          exporte o arquivo de backup abaixo e importe-o no outro dispositivo. Você também pode hospedar este
+          HTML em uma pasta compartilhada (OneDrive/Google Drive) ou publicá-lo em um serviço gratuito
+          (GitHub Pages / Netlify / Vercel) para acessar via link.
+        </div>
+        <div class="row" style="flex-wrap:wrap;">
+          <button class="btn-primary" id="exportStateBtn" type="button">⬇ Exportar dados (JSON)</button>
+          <label class="btn-secondary" style="display:inline-flex;align-items:center;cursor:pointer;">
+            ⬆ Importar dados (JSON)
+            <input id="importStateInput" type="file" accept="application/json,.json" style="display:none;" />
+          </label>
+          <button class="btn-secondary" id="copyAppLinkBtn" type="button">🔗 Copiar link desta página</button>
+        </div>
+        <div class="hint" style="margin-top:8px;">
+          O link copiado aponta para o arquivo atual. Coloque o HTML em uma URL pública/compartilhada para
+          que o link funcione em outros computadores.
+        </div>
+      `;
+      const adminContainer = document.getElementById('contentView');
+      if (adminContainer) adminContainer.appendChild(securityPanel);
+
+      document.getElementById('changeAdminPasswordBtn').addEventListener('click', () => {
+        const current = String(document.getElementById('adminPwdCurrent').value || '');
+        const nw = String(document.getElementById('adminPwdNew').value || '');
+        const confirmPwd = String(document.getElementById('adminPwdConfirm').value || '');
+        if (current !== (state.adminPassword || DEFAULT_ADMIN_PASSWORD)) { alert('Senha atual incorreta.'); return; }
+        if (nw.length < 4) { alert('A nova senha deve ter ao menos 4 caracteres.'); return; }
+        if (nw !== confirmPwd) { alert('A confirmação não confere.'); return; }
+        state.adminPassword = nw;
+        persistState();
+        alert('Senha do administrador alterada com sucesso.');
+        renderContent();
+      });
+
+      document.getElementById('exportStateBtn').addEventListener('click', () => {
+        try {
+          const snapshot = buildStorageSnapshot();
+          const payload = {
+            exportedAt: new Date().toISOString(),
+            version: 'v4',
+            state: snapshot
+          };
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+          const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+          downloadBlob(blob, `jf-contratos-backup-${stamp}.json`);
+        } catch (err) {
+          console.error(err);
+          alert('Falha ao exportar o backup.');
+        }
+      });
+
+      document.getElementById('importStateInput').addEventListener('change', async event => {
+        const file = event.target.files && event.target.files[0];
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          const snapshot = parsed && parsed.state ? parsed.state : parsed;
+          if (!snapshot || typeof snapshot !== 'object' || !snapshot.contracts) {
+            alert('Arquivo inválido. O backup deve conter a chave "state" com os contratos.');
+            return;
+          }
+          if (!confirm('Importar este backup substituirá TODOS os dados atuais deste navegador. Deseja continuar?')) {
+            event.target.value = '';
+            return;
+          }
+          const ok = validateAndApply(snapshot);
+          if (!ok) { alert('Não foi possível validar o backup importado.'); return; }
+          persistState();
+          alert('Backup importado com sucesso.');
+          renderSidebar();
+          renderContent();
+        } catch (err) {
+          console.error(err);
+          alert('Falha ao ler o arquivo de backup.');
+        } finally {
+          event.target.value = '';
+        }
+      });
+
+      document.getElementById('copyAppLinkBtn').addEventListener('click', async () => {
+        const link = window.location.href;
+        try {
+          await navigator.clipboard.writeText(link);
+          alert(`Link copiado para a área de transferência:\n${link}`);
+        } catch (e) {
+          prompt('Copie o link manualmente:', link);
+        }
       });
     }
 
@@ -3698,8 +4099,10 @@
         }
       } else {
         // contracts_list
-        if (state.showContractList || !contract) {
+        if (state.contractsView === 'list' || !contract) {
           renderContractsOverviewList(content);
+        } else if (state.contractsView === 'competencias') {
+          renderContractCompetenciasView(content, contract);
         } else {
           renderContractsListMenu(content, contract);
         }
@@ -5154,13 +5557,17 @@
             const identityCheck = doc.identityCheck || null;
             let checkBlock = '';
             if (identityCheck) {
+              const matches = [];
+              if (identityCheck.matchedName) matches.push('nome completo');
+              if (identityCheck.matchedRegistration) matches.push('matrícula');
+              if (identityCheck.matchedCpf) matches.push('CPF');
               if (identityCheck.status === 'ok') {
                 checkBlock = `<div class="analysis" style="border-color:#bfe5ca;background:#eef9f2;color:var(--success);">
-                  <strong>✓ Conferência de identidade:</strong> o documento contém ${identityCheck.matchedName ? 'o nome do colaborador' : ''}${identityCheck.matchedName && identityCheck.matchedRegistration ? ' e ' : ''}${identityCheck.matchedRegistration ? 'a matrícula' : ''}.
+                  <strong>✓ Conferência de identidade (${matches.length}/3):</strong> o documento contém ${matches.join(' e ')}.
                 </div>`;
               } else if (identityCheck.status === 'warn') {
                 checkBlock = `<div class="analysis" style="border-color:#f5d79d;background:#fff8eb;color:var(--warning);">
-                  <strong>⚠ Atenção:</strong> não foi possível identificar o nome completo nem a matrícula de <em>${escapeHtml(employee.name)}</em> no PDF. Revise antes de seguir — pode ter sido anexado o arquivo de outra pessoa.
+                  <strong>⚠ Atenção (${matches.length}/3 confirmado):</strong> são necessários ao menos 2 de 3 campos (nome completo, matrícula, CPF) de <em>${escapeHtml(employee.name)}</em>${matches.length ? `. Localizado(s): ${matches.join(', ')}.` : ' no PDF.'} Revise antes de seguir — pode ter sido anexado o arquivo de outra pessoa (risco alto em casos de homônimos).
                 </div>`;
               } else if (identityCheck.status === 'unknown') {
                 checkBlock = `<div class="analysis"><strong>Conferência:</strong> ${escapeHtml(identityCheck.message || 'Não foi possível analisar o conteúdo do PDF.')}</div>`;
@@ -5251,6 +5658,7 @@
       employees.forEach(item => {
         const name = String(item.name || '').replace(/\s+/g, ' ').trim();
         const registration = onlyDigits(item.registration || '');
+        const cpf = onlyDigits(item.cpf || '');
         const role = String(item.role || '').replace(/\s+/g, ' ').trim();
         if (!name) {
           ignored += 1;
@@ -5259,13 +5667,15 @@
 
         const existing = contract.employees.find(employee => {
           const sameRegistration = registration && onlyDigits(employee.registration) === registration;
+          const sameCpf = cpf && onlyDigits(employee.cpf || '') === cpf;
           const sameName = normalizeText(employee.name) === normalizeText(name) && (!registration || !onlyDigits(employee.registration));
-          return sameRegistration || sameName;
+          return sameRegistration || sameCpf || sameName;
         });
 
         if (existing) {
           let changed = false;
           if (!existing.registration && registration) { existing.registration = registration; changed = true; }
+          if (!existing.cpf && cpf) { existing.cpf = cpf; changed = true; }
           if (!existing.role && role) { existing.role = role; changed = true; }
           if (!existing.name && name) { existing.name = name; changed = true; }
           if (changed) updated += 1; else ignored += 1;
@@ -5276,6 +5686,7 @@
           id: createId(),
           name,
           registration,
+          cpf,
           role,
           status: 'pending',
           startedAt: '',
@@ -5371,13 +5782,13 @@
 
       const fullName = normalizeText(employee.name || '');
       const registration = onlyDigits(employee.registration || '');
+      const cpf = onlyDigits(employee.cpf || '');
 
       let matchedName = false;
       if (fullName) {
         if (text.includes(fullName)) {
           matchedName = true;
         } else {
-          // Check if all name words (length > 2) appear in text
           const nameWords = fullName.split(' ').filter(w => w.length > 2);
           if (nameWords.length >= 2) {
             const allPresent = nameWords.every(w => text.includes(w));
@@ -5386,16 +5797,32 @@
         }
       }
 
+      const textDigits = text.replace(/\D/g, '');
       let matchedRegistration = false;
-      if (registration && registration.length >= 3) {
-        const textDigits = text.replace(/\D/g, '');
-        if (textDigits.includes(registration)) matchedRegistration = true;
+      if (registration && registration.length >= 3 && textDigits.includes(registration)) {
+        matchedRegistration = true;
       }
 
-      if (matchedName || matchedRegistration) {
-        return { status: 'ok', matchedName, matchedRegistration };
+      let matchedCpf = false;
+      if (cpf && cpf.length === 11 && textDigits.includes(cpf)) {
+        matchedCpf = true;
       }
-      return { status: 'warn', matchedName: false, matchedRegistration: false };
+
+      const matchCount = (matchedName ? 1 : 0) + (matchedRegistration ? 1 : 0) + (matchedCpf ? 1 : 0);
+      const available = (fullName ? 1 : 0) + (registration ? 1 : 0) + (cpf ? 1 : 0);
+
+      if (available < 2) {
+        return {
+          status: 'unknown',
+          message: 'Cadastro do colaborador não tem 2 dos 3 campos (nome, matrícula, CPF). Complete o cadastro para ativar a conferência automática.',
+          matchedName, matchedRegistration, matchedCpf
+        };
+      }
+
+      if (matchCount >= 2) {
+        return { status: 'ok', matchedName, matchedRegistration, matchedCpf, matchCount };
+      }
+      return { status: 'warn', matchedName, matchedRegistration, matchedCpf, matchCount };
     }
 
     async function handleDocumentUpload(contract, employee, docIndex, file, inputElement) {
@@ -5452,7 +5879,7 @@
             doc.identityCheck = check;
             attachment.identityCheck = check;
             if (check && check.status === 'warn') {
-              alert(`⚠ Atenção: não foi possível localizar o nome completo ou a matrícula de "${employee.name}" no PDF anexado. Confirme se o arquivo é da pessoa correta.`);
+              alert(`⚠ Atenção: o PDF anexado para "${employee.name}" não contém ao menos 2 dos 3 campos exigidos (nome completo, matrícula, CPF).\nConfirme se o arquivo é da pessoa correta — em casos de homônimos, o CPF é o campo decisivo.`);
             }
           } catch (err) {
             console.warn('Falha na conferência de identidade do colaborador.', err);
@@ -5561,13 +5988,19 @@
       return employees.map(item => {
         const name = String(item.name || '').trim();
         const registration = onlyDigits(item.registration || '');
-        const role = String(item.role || '').trim();
+        const cpf = onlyDigits(item.cpf || '');
         const parts = [];
         if (registration) parts.push(registration);
         parts.push(name);
-        if (role) parts.push(role);
+        if (cpf) parts.push(formatCpf(cpf));
         return parts.join(';');
       }).join('\n');
+    }
+
+    function formatCpf(cpf) {
+      const d = onlyDigits(cpf);
+      if (d.length !== 11) return d;
+      return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9, 11)}`;
     }
 
     function parseEmployeeLine(line) {
@@ -5603,12 +6036,16 @@
       if (semicolonParts.length >= 2) {
         let registration = '';
         let name = '';
+        let cpf = '';
         let role = '';
         semicolonParts.forEach(part => {
-          if (!registration && /(codigo|código|matricula|matrícula)/i.test(part)) {
+          const digits = onlyDigits(part);
+          if (!cpf && (/cpf/i.test(part) || digits.length === 11)) {
+            cpf = digits;
+          } else if (!registration && /(codigo|código|matricula|matrícula)/i.test(part)) {
             registration = onlyDigits(part);
-          } else if (!registration && /^\d{3,12}$/.test(onlyDigits(part))) {
-            registration = onlyDigits(part);
+          } else if (!registration && /^\d{3,10}$/.test(digits) && digits.length < 11) {
+            registration = digits;
           } else if (!name && /(nome)/i.test(part)) {
             name = part.replace(/nome\s*[:\-]?/i, '').trim();
           } else if (!name && /[A-Za-zÀ-ÿ]{2,}/.test(part)) {
@@ -5617,8 +6054,8 @@
             role = part.replace(/(cargo|fun[cç][aã]o)\s*[:\-]?/i, '').trim();
           }
         });
-        if (registration && name && name.split(' ').length >= 2) {
-          return { name, registration, role };
+        if (name && name.split(' ').length >= 2 && (registration || cpf)) {
+          return { name, registration, cpf, role };
         }
       }
 
@@ -6223,22 +6660,34 @@
         item.n.includes('matrícula')
       );
       const nomeItem = lowered.find(item => item.n === 'nome' || item.n.includes('nome'));
+      const cpfItem = lowered.find(item => item.n === 'cpf' || item.n.includes('cpf'));
       if (!nomeItem) return null;
 
       const xNome = nomeItem.x;
       const xCode = codeItem ? codeItem.x : Math.max(0, xNome - 90);
-      return { xCode, xNome };
+      const xCpf = cpfItem ? cpfItem.x : null;
+      return { xCode, xNome, xCpf };
     }
 
     function parseEmployeeFromPdfRow(items, boundaries) {
       const codeLimit = boundaries.xNome - 8;
+      const hasCpfCol = typeof boundaries.xCpf === 'number' && boundaries.xCpf > boundaries.xNome;
+      const nameLimit = hasCpfCol ? boundaries.xCpf - 8 : Infinity;
+
       const codeItems = items.filter(item => item.x < codeLimit);
-      const nameItems = items.filter(item => item.x >= codeLimit);
+      const nameItems = items.filter(item => item.x >= codeLimit && item.x < nameLimit);
+      const cpfItems = hasCpfCol ? items.filter(item => item.x >= boundaries.xCpf - 8) : [];
 
       let registration = onlyDigits(joinPdfItems(codeItems).replace(/\s+/g, ''));
       let name = joinPdfItems(nameItems);
+      let cpf = hasCpfCol ? onlyDigits(joinPdfItems(cpfItems)) : '';
 
       const full = joinPdfItems(items);
+
+      if (!cpf) {
+        const cpfMatch = full.match(/(\d{3}\.?\d{3}\.?\d{3}-?\d{2})/);
+        if (cpfMatch) cpf = onlyDigits(cpfMatch[1]);
+      }
 
       if (!registration || !name) {
         const labeled = full.match(/(?:codigo|código|matricula|matrícula)\s*[:\-]?\s*(\d{3,12}).*?(?:nome)\s*[:\-]?\s*(.+)$/i);
@@ -6249,7 +6698,7 @@
       }
 
       if (!registration) {
-        const fallback = full.match(/^(\d{3,12})\s+(.+)$/);
+        const fallback = full.match(/^(\d{3,10})\s+([^0-9].+?)(?:\s+\d{11})?$/);
         if (fallback) {
           registration = onlyDigits(fallback[1]);
           name = name || fallback[2];
@@ -6258,13 +6707,15 @@
 
       name = String(name || '')
         .replace(/^(nome)\s*[:\-]?/i, '')
+        .replace(/\s+\d{3}\.?\d{3}\.?\d{3}-?\d{2}.*$/, '')
         .replace(/\s+/g, ' ')
         .trim();
 
-      if (!registration || registration.length < 3) return null;
+      if (cpf && cpf.length !== 11) cpf = '';
       if (!name || name.split(' ').length < 2) return null;
+      if (!registration && !cpf) return null;
 
-      return { registration, name, role: '' };
+      return { registration, name, cpf, role: '' };
     }
 
     function joinPdfItems(items) {
